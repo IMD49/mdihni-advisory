@@ -17,8 +17,8 @@ base=os.environ.get('PAGES_BASE_URL','https://mdihni.com').rstrip('/')
 if base=='http://mdihni.com':base='https://mdihni.com'
 if not base.startswith('https://'):raise SystemExit('Expected an HTTPS publishing address')
 prefix=urlsplit(base).path.rstrip('/')
-names=('index','services','approach','about','contact','privacy','disclaimer','404')
-slugs={'index':'home','services':'diensten','approach':'werkwijze','about':'over-ons'}
+names=('index','services','approach','about','contact','working-capital','privacy','disclaimer','404')
+slugs={'index':'home','services':'diensten','approach':'werkwijze','about':'over-ons','working-capital':'werkkapitaal'}
 routes={name+'.html':('home' if name=='index' else name)+'/' for name in names}
 routes.update({'nl/'+name+'.html':'nl/'+slugs.get(name,name)+'/' for name in names})
 
@@ -27,7 +27,11 @@ if target.resolve()!=root.resolve()/'_site' or target.is_symlink():
     raise SystemExit('Unsafe output directory')
 if target.exists():shutil.rmtree(target)
 target.mkdir()
-shutil.copytree(root/'assets',target/'assets')
+# Only publish files a page can use; editable originals and retired artwork stay out.
+skip=shutil.ignore_patterns('*-original.png','logo.webp','*.md')
+shutil.copytree(root/'assets',target/'assets',ignore=skip)
+for retired in ('team-group.webp',):
+    if (target/'assets'/retired).exists():raise SystemExit('Retired asset must not be published: '+retired)
 
 absolute={'https://mdihni.com/'+old:base+'/'+new for old,new in routes.items()}
 absolute.update({'https://mdihni.com/nl/':base+'/nl/home/',
@@ -40,13 +44,22 @@ def metadata(text):
 
 def page_text(old):
     text=metadata((root/old).read_text(encoding='utf-8'))
-    def ref(match):
-        attr,value=match.groups(); u=urlsplit(value)
-        if u.scheme or u.netloc or not u.path:return match[0]
+    def resolve(value):
+        u=urlsplit(value)
+        if u.scheme or u.netloc or not u.path:return value
         path=posixpath.normpath(posixpath.join(posixpath.dirname(old),unquote(u.path)))
         path=routes.get(path,path)
-        return attr+'="'+urlunsplit(('', '', prefix+'/'+path,u.query,u.fragment))+'"'
-    return re.sub(r'(href|src)="([^"\s]+)"',ref,text)
+        return urlunsplit(('', '', prefix+'/'+path,u.query,u.fragment))
+    def ref(match):
+        attr,value=match.groups()
+        return attr+'="'+resolve(value)+'"'
+    def srcset(match):
+        # Responsive candidates: "file.webp 1100w, other.webp 1600w"
+        attr,value=match.groups()
+        items=[c.strip().split(None,1) for c in value.split(',') if c.strip()]
+        return attr+'="'+', '.join(' '.join([resolve(i[0])]+i[1:]) for i in items)+'"'
+    text=re.sub(r'\b(srcset|imagesrcset)="([^"]+)"',srcset,text)
+    return re.sub(r'(?<![a-z])(href|src)="([^"\s]+)"',ref,text)
 
 def redirect(destination,lang):
     url=prefix+'/'+destination; canonical=base+'/'+destination
@@ -76,6 +89,8 @@ class References(HTMLParser):
         a=dict(attrs)
         for key in ('href','src'):
             if key in a:self.links.append(a[key])
+        for key in ('srcset','imagesrcset'):
+            if key in a:self.links+=[c.strip().split()[0] for c in a[key].split(',') if c.strip()]
 errors=[]
 for f in target.rglob('*.html'):
     p=References();p.feed(f.read_text(encoding='utf-8'))
@@ -89,4 +104,4 @@ for f in target.rglob('*.html'):
         if dest.is_dir():dest=dest/'index.html'
         if not dest.is_relative_to(target.resolve()) or not dest.exists():errors.append(str(f.relative_to(target))+': '+ref)
 if errors:raise SystemExit('\n'.join(errors))
-print('Prepared 16 clean language routes with legacy redirects at '+base+'/')
+print('Prepared '+str(len(routes))+' clean language routes with legacy redirects at '+base+'/')
